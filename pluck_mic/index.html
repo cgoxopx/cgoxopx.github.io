@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PLUCK-MIC 拾音器</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --green: #3fb950;
+    --red: #f85149;
+    --yellow: #d29922;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 20px;
+  }
+  .container { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 20px;
+  }
+  h1 { font-size: 22px; font-weight: 600; }
+  h1 .sub { color: var(--muted); font-size: 14px; font-weight: 400; margin-left: 10px; }
+  .status-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 20px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .status-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted);
+  }
+  .status-dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .status-dot.connecting { background: var(--yellow); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: 0.4; } }
+
+  .toolbar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  button {
+    padding: 10px 20px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.primary {
+    background: #1f6feb;
+    border-color: #1f6feb;
+    font-weight: 600;
+  }
+  button.primary:hover:not(:disabled) { background: #388bfd; }
+  button.danger { background: #b62324; border-color: #b62324; }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .panel h2 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+  canvas {
+    width: 100%;
+    display: block;
+    background: #0a0e14;
+    border-radius: 8px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px;
+  }
+  .stat {
+    background: #0a0e14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+  }
+  .stat .label { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .stat .value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat .value.ok { color: var(--green); }
+  .stat .value.warn { color: var(--yellow); }
+  .stat .value.bad { color: var(--red); }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+  }
+  .control label {
+    display: block;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .control input[type=range] { width: 100%; accent-color: var(--accent); }
+  .control .range-val { font-size: 13px; color: var(--accent); font-weight: 600; }
+  select {
+    width: 100%;
+    padding: 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: #0a0e14;
+    color: var(--text);
+    font-size: 14px;
+  }
+  .btn-row { display: flex; gap: 8px; }
+  .log {
+    font-family: Consolas, monospace;
+    font-size: 12px;
+    color: var(--muted);
+    max-height: 120px;
+    overflow-y: auto;
+    background: #0a0e14;
+    border-radius: 8px;
+    padding: 10px;
+  }
+  .log .info { color: var(--accent); }
+  .log .ok { color: var(--green); }
+  .log .err { color: var(--red); }
+  .hidden { display: none; }
+  .note {
+    font-size: 13px;
+    color: var(--muted);
+    padding: 12px;
+    background: rgba(88,166,255,0.08);
+    border: 1px solid rgba(88,166,255,0.2);
+    border-radius: 8px;
+    margin-bottom: 16px;
+  }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>🎸 PLUCK-MIC <span class="sub">ESP32-C3 + CS5343 蓝牙拾音器</span></h1>
+    <div class="status-chip">
+      <span class="status-dot" id="statusDot"></span>
+      <span id="statusText">未连接</span>
+    </div>
+  </header>
+
+  <div class="note" id="compatNote">
+    需要 <b>Chrome / Edge 89+</b> 并通过 <b>HTTPS 或 localhost</b> 访问(Web Bluetooth 安全要求)。
+    直接双击打开本文件即可(file:// 也支持)。
+  </div>
+
+  <div class="toolbar">
+    <button class="primary" id="btnConnect">🔗 连接拾音器</button>
+    <button id="btnDisconnect" disabled>断开</button>
+    <button id="btnRecord" disabled>⏺ 开始录音</button>
+    <button id="btnStopRec" disabled class="hidden">⏹ 停止并保存</button>
+    <span id="recTime" class="status-chip hidden">00:00</span>
+  </div>
+
+  <div class="panel">
+    <h2>实时波形(时域 · 上:左声道 L / 下:右声道 R)</h2>
+    <canvas id="waveCanvas" height="220"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>频谱</h2>
+    <canvas id="fftCanvas" height="160"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>统计</h2>
+    <div class="stats">
+      <div class="stat"><div class="label">帧率</div><div class="value" id="statFps">0</div></div>
+      <div class="stat"><div class="label">接收帧</div><div class="value" id="statFrames">0</div></div>
+      <div class="stat"><div class="label">序号错误</div><div class="value" id="statSeqErr">0</div></div>
+      <div class="stat"><div class="label">RMS L</div><div class="value" id="statRmsL">0</div></div>
+      <div class="stat"><div class="label">RMS R</div><div class="value" id="statRmsR">0</div></div>
+      <div class="stat"><div class="label">峰值(双声道最大)</div><div class="value" id="statPeak">0</div></div>
+      <div class="stat"><div class="label">MTU</div><div class="value" id="statMtu">-</div></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>设备控制(下发给 ESP32)</h2>
+    <div class="controls">
+      <div class="control">
+        <label>软件增益 <span class="range-val" id="gainVal">1.0x</span></label>
+        <input type="range" id="gainSlider" min="16" max="4096" value="256" step="16" disabled>
+      </div>
+      <div class="control">
+        <label>采样率</label>
+        <select id="rateSelect" disabled>
+          <option value="0">12.5 kHz</option>
+          <option value="1" selected>15.625 kHz</option>
+          <option value="2">31.25 kHz</option>
+          <option value="3">62.5 kHz</option>
+        </select>
+      </div>
+      <div class="control">
+        <label>静音</label>
+        <div class="btn-row">
+          <button id="btnMute" disabled style="flex:1">🔇 静音</button>
+          <button id="btnUnmute" disabled style="flex:1">🔊 取消</button>
+        </div>
+      </div>
+      <div class="control">
+        <label>其他</label>
+        <div class="btn-row">
+          <button id="btnPing" disabled style="flex:1">Ping 设备</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>日志</h2>
+    <div class="log" id="log"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ============ BLE UUIDs (must match firmware) ============
+const AUDIO_UUID = '12345678-1234-5678-1234-56789abcdef1';
+const CFG_UUID   = '12345678-1234-5678-1234-56789abcdef2';
+const DEVICE_NAME = 'PLUCK-MIC';
+
+// ============ IMA ADPCM decode tables ============
+const STEP_TABLE = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
+    34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
+    157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
+    724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024,
+    3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899,
+    15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767];
+const INDEX_TABLE = [-1, -1, -1, -1, 2, 4, 6, 8];
+
+function adpcmDecodeBlock(block) {
+    // header: prev:i16, idx:u8, rsv:u8
+    let prev = (block[0] | (block[1] << 8)) << 16 >> 16;
+    let idx = block[2];
+    const out = new Int16Array((block.length - 4) * 2);
+    let oi = 0;
+    for (let i = 4; i < block.length; i++) {
+        for (let shift = 0; shift <= 4; shift += 4) {
+            const nib = (block[i] >> shift) & 0xF;
+            const step = STEP_TABLE[idx];
+            let d = step >> 3;
+            if (nib & 4) d += step;
+            if (nib & 2) d += step >> 1;
+            if (nib & 1) d += step >> 2;
+            if (nib & 8) d = -d;
+            prev = Math.max(-32768, Math.min(32767, prev + d));
+            idx = Math.max(0, Math.min(88, idx + INDEX_TABLE[nib & 7]));
+            out[oi++] = prev;
+        }
+    }
+    return out;
+}
+
+// ============ State ============
+let bluetoothDevice = null;
+let characteristic = null;
+let cfgChar = null;
+let connected = false;
+
+const ringL = new Int16Array(8192);     // ring buffer, left channel samples
+const ringR = new Int16Array(8192);     // ring buffer, right channel samples
+let ringWrite = 0;                      // shared write index (L/R stay aligned)
+let ringCount = 0;
+
+let frameCount = 0, bytesRecv = 0, seqErr = 0, lastSeq = null;
+let fpsTimes = [];
+let currentRate = 15625;   // default rate, must match firmware RATES[1]
+
+// recording
+let recording = false;
+let recordChunks = [];
+let recordStart = 0;
+
+// ============ Logging ============
+const logEl = document.getElementById('log');
+function log(msg, cls = '') {
+    const t = new Date().toLocaleTimeString();
+    const div = document.createElement('div');
+    if (cls) div.className = cls;
+    div.textContent = `[${t}] ${msg}`;
+    logEl.appendChild(div);
+    logEl.scrollTop = logEl.scrollHeight;
+    while (logEl.children.length > 100) logEl.removeChild(logEl.firstChild);
+}
+
+// ============ BLE ============
+async function connect() {
+    if (!navigator.bluetooth) {
+        log('此浏览器不支持 Web Bluetooth,请用 Chrome/Edge', 'err');
+        return;
+    }
+    try {
+        setStatus('connecting', '连接中…');
+        log('扫描设备…');
+        bluetoothDevice = await navigator.bluetooth.requestDevice({
+            filters: [{ name: DEVICE_NAME }],
+            optionalServices: ['12345678-1234-5678-1234-56789abcdef0'],
+        });
+        log(`找到设备 ${bluetoothDevice.name}`, 'info');
+        bluetoothDevice.addEventListener('gattserverdisconnected', onDisconnect);
+
+        const server = await bluetoothDevice.gatt.connect();
+        log('GATT 已连接', 'ok');
+        const service = await server.getPrimaryService('12345678-1234-5678-1234-56789abcdef0');
+        characteristic = await service.getCharacteristic(AUDIO_UUID);
+        cfgChar = await service.getCharacteristic(CFG_UUID);
+
+        try {
+            const mtu = await characteristic.readValue();  // just to probe
+        } catch (e) { /* read may not be permitted on notify-only char */ }
+
+        await characteristic.startNotifications();
+        characteristic.addEventListener('characteristicvaluechanged', onAudioFrame);
+        connected = true;
+        setStatus('connected', '已连接');
+        setControlsEnabled(true);
+        document.getElementById('statMtu').textContent = '-';
+        log('音频通知已开启', 'ok');
+
+        // query MTU if supported
+        if (server.conn) { /* not exposed */ }
+    } catch (err) {
+        log('连接失败: ' + err.message, 'err');
+        setStatus('', '未连接');
+    }
+}
+
+function disconnect() {
+    if (bluetoothDevice && bluetoothDevice.gatt.connected) {
+        bluetoothDevice.gatt.disconnect();
+    }
+}
+
+function onDisconnect() {
+    connected = false;
+    setStatus('', '未连接');
+    setControlsEnabled(false);
+    if (recording) stopRecording(true);
+    log('设备已断开', 'err');
+}
+
+function onAudioFrame(event) {
+    const data = new Uint8Array(event.target.value.buffer);
+    bytesRecv += data.length;
+    if (data.length < 3) return;
+    const seq = data[0];
+    const plen = data[1];
+    const payload = data.slice(2, 2 + plen);
+
+    if (lastSeq !== null && ((lastSeq + 1) & 0xFF) !== seq) {
+        seqErr++;
+    }
+    lastSeq = seq;
+    frameCount++;
+    const now = performance.now();
+    fpsTimes.push(now);
+    while (fpsTimes.length && now - fpsTimes[0] > 1000) fpsTimes.shift();
+
+    if (recording) {
+        recordChunks.push({ seq, payload });
+    }
+
+    // Stereo payload: L block + R block. Each block = 4-byte header + nibbles,
+    // block length is derivable: nib = (len - 8) / 2, block = 4 + nib.
+    if (plen < 8) return;
+    const blkLen = ((plen - 8) >> 1) + 4;
+    const sL = adpcmDecodeBlock(payload.subarray(0, blkLen));
+    const sR = adpcmDecodeBlock(payload.subarray(blkLen));
+    const n = Math.min(sL.length, sR.length);
+    for (let i = 0; i < n; i++) {
+        ringL[ringWrite] = sL[i];
+        ringR[ringWrite] = sR[i];
+        ringWrite = (ringWrite + 1) % ringL.length;
+    }
+    ringCount = Math.min(ringL.length, ringCount + n);
+}
+
+// ============ Config commands ============
+async function sendCfg(bytes) {
+    if (!cfgChar || !connected) return;
+    try {
+        await cfgChar.writeValueWithoutResponse(new Uint8Array(bytes));
+    } catch (e) {
+        log('发送配置失败: ' + e.message, 'err');
+    }
+}
+
+const gainSlider = document.getElementById('gainSlider');
+gainSlider.addEventListener('input', () => {
+    const g = parseInt(gainSlider.value);
+    document.getElementById('gainVal').textContent = (g / 256).toFixed(2) + 'x';
+});
+gainSlider.addEventListener('change', () => {
+    const g = parseInt(gainSlider.value);
+    sendCfg([0x01, g & 0xFF, (g >> 8) & 0xFF]);
+    log(`增益 -> ${(g / 256).toFixed(2)}x`);
+});
+
+// Rates must stay in the 80MHz clock domain on the device (MCLK=256*fs from PWM),
+// otherwise a ~25Hz beat shows up as periodic knocking. Keep in sync with firmware.
+document.getElementById('rateSelect').addEventListener('change', (e) => {
+    const idx = parseInt(e.target.value);
+    currentRate = [12500, 15625, 31250, 62500][idx];
+    sendCfg([0x02, idx]);
+    log(`采样率 -> ${currentRate} Hz`);
+    ringCount = 0; ringWrite = 0;  // reset ring, rate changed
+});
+
+document.getElementById('btnMute').addEventListener('click', () => {
+    sendCfg([0x03, 1]);
+    log('已静音');
+});
+document.getElementById('btnUnmute').addEventListener('click', () => {
+    sendCfg([0x03, 0]);
+    log('取消静音');
+});
+document.getElementById('btnPing').addEventListener('click', async () => {
+    await sendCfg([0x04]);
+    log('Ping 已发送');
+});
+
+// ============ Recording ============
+const btnRecord = document.getElementById('btnRecord');
+const btnStopRec = document.getElementById('btnStopRec');
+const recTimeEl = document.getElementById('recTime');
+
+btnRecord.addEventListener('click', () => {
+    recording = true;
+    recordChunks = [];
+    recordStart = performance.now();
+    btnRecord.classList.add('hidden');
+    btnStopRec.classList.remove('hidden');
+    btnStopRec.disabled = false;
+    recTimeEl.classList.remove('hidden');
+    log('开始录音…', 'info');
+});
+btnStopRec.addEventListener('click', () => stopRecording(false));
+
+function stopRecording(aborted) {
+    recording = false;
+    btnRecord.classList.remove('hidden');
+    btnStopRec.classList.add('hidden');
+    btnStopRec.disabled = true;
+    recTimeEl.classList.add('hidden');
+    if (aborted || recordChunks.length === 0) {
+        log('录音取消');
+        return;
+    }
+    // decode all chunks to stereo PCM
+    const allL = [];
+    const allR = [];
+    let prevSeq = null;
+    let dropped = 0;
+    for (const c of recordChunks) {
+        if (prevSeq !== null && ((prevSeq + 1) & 0xFF) !== c.seq) dropped++;
+        prevSeq = c.seq;
+        if (c.payload.length < 8) continue;
+        const blk = ((c.payload.length - 8) >> 1) + 4;
+        const sL = adpcmDecodeBlock(c.payload.subarray(0, blk));
+        const sR = adpcmDecodeBlock(c.payload.subarray(blk));
+        for (let i = 0; i < sL.length; i++) allL.push(sL[i]);
+        for (let i = 0; i < sR.length; i++) allR.push(sR[i]);
+    }
+    const wav = encodeWavStereo(allL, allR, currentRate);
+    const blob = new Blob([wav], { type: 'audio/wav' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dur = ((performance.now() - recordStart) / 1000).toFixed(1);
+    a.href = url;
+    a.download = `pluckmic_${new Date().toISOString().replace(/[:.]/g, '-')}.wav`;
+    a.click();
+    URL.revokeObjectURL(url);
+    log(`录音已保存(立体声): ${(allL.length / currentRate).toFixed(1)}s 有效音频, 丢帧 ${dropped}, 时长 ${dur}s`, 'ok');
+}
+
+function encodeWavStereo(samplesL, samplesR, rate) {
+    const n = Math.min(samplesL.length, samplesR.length);
+    const buf = new ArrayBuffer(44 + n * 4);
+    const v = new DataView(buf);
+    const wstr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+    wstr(0, 'RIFF');
+    v.setUint32(4, 36 + n * 4, true);
+    wstr(8, 'WAVE');
+    wstr(12, 'fmt ');
+    v.setUint32(16, 16, true);
+    v.setUint16(20, 1, true);      // PCM
+    v.setUint16(22, 2, true);      // stereo
+    v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 4, true); // byte rate = rate * 2B * 2ch
+    v.setUint16(32, 4, true);      // block align
+    v.setUint16(34, 16, true);
+    wstr(36, 'data');
+    v.setUint32(40, n * 4, true);
+    for (let i = 0; i < n; i++) {
+        v.setInt16(44 + i * 4, samplesL[i], true);
+        v.setInt16(46 + i * 4, samplesR[i], true);
+    }
+    return buf;
+}
+
+// ============ UI ============
+function setStatus(state, text) {
+    const dot = document.getElementById('statusDot');
+    dot.className = 'status-dot' + (state ? ' ' + state : '');
+    document.getElementById('statusText').textContent = text;
+}
+
+function setControlsEnabled(on) {
+    document.getElementById('btnDisconnect').disabled = !on;
+    btnRecord.disabled = !on;
+    gainSlider.disabled = !on;
+    document.getElementById('rateSelect').disabled = !on;
+    document.getElementById('btnMute').disabled = !on;
+    document.getElementById('btnUnmute').disabled = !on;
+    document.getElementById('btnPing').disabled = !on;
+}
+
+document.getElementById('btnConnect').addEventListener('click', connect);
+document.getElementById('btnDisconnect').addEventListener('click', disconnect);
+
+// ============ Rendering ============
+const waveCanvas = document.getElementById('waveCanvas');
+const fftCanvas = document.getElementById('fftCanvas');
+
+function fitCanvas(canvas) {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    if (canvas.width !== Math.round(rect.width * dpr)) {
+        canvas.width = Math.round(rect.width * dpr);
+        canvas.height = Math.round(rect.height * dpr);
+    }
+    return canvas.getContext('2d');
+}
+
+function readRing(buf, count) {
+    const out = new Int16Array(count);
+    let idx = (ringWrite - count + buf.length) % buf.length;
+    for (let i = 0; i < count; i++) {
+        out[i] = buf[idx];
+        idx = (idx + 1) % buf.length;
+    }
+    return out;
+}
+
+// simple DFT-based spectrum (log-ish bars) - bins over 0..rate/2
+const FFT_BINS = 48;
+function computeSpectrum(samples, rate) {
+    const N = samples.length;
+    const out = new Float32Array(FFT_BINS);
+    // Use Goertzel at log-spaced frequencies
+    for (let b = 0; b < FFT_BINS; b++) {
+        const f = 40 * Math.pow(rate / 2 / 40, b / (FFT_BINS - 1)); // 40Hz..rate/2 log
+        const w = 2 * Math.PI * f / rate;
+        const coeff = 2 * Math.cos(w);
+        let s1 = 0, s2 = 0;
+        for (let i = 0; i < N; i++) {
+            const s0 = samples[i] + coeff * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        const power = Math.sqrt(s1 * s1 + s2 * s2 - coeff * s1 * s2) / N;
+        out[b] = power;
+    }
+    return out;
+}
+
+let renderCount = 0;
+function render() {
+    // ---- waveform ----
+    const wctx = fitCanvas(waveCanvas);
+    const W = waveCanvas.width, H = waveCanvas.height;
+    wctx.clearRect(0, 0, W, H);
+
+    // grid: two channel lanes (L top, R bottom)
+    const midL = H * 0.27, midR = H * 0.77;
+    const ampH = H * 0.22;
+    wctx.strokeStyle = '#1c2333';
+    wctx.lineWidth = 1;
+    wctx.beginPath();
+    for (let y = 0; y <= 4; y++) {
+        wctx.moveTo(0, H * y / 4);
+        wctx.lineTo(W, H * y / 4);
+    }
+    wctx.stroke();
+    wctx.strokeStyle = '#2a3145';
+    wctx.beginPath();
+    wctx.moveTo(0, midL); wctx.lineTo(W, midL);
+    wctx.moveTo(0, midR); wctx.lineTo(W, midR);
+    wctx.stroke();
+    // channel labels
+    const dpr = window.devicePixelRatio || 1;
+    wctx.fillStyle = '#58a6ff';
+    wctx.font = `${12 * dpr}px sans-serif`;
+    wctx.fillText('L', 6 * dpr, midL - ampH + 12 * dpr);
+    wctx.fillStyle = '#3fb950';
+    wctx.fillText('R', 6 * dpr, midR - ampH + 12 * dpr);
+
+    if (ringCount > 0) {
+        const drawN = Math.min(2048, ringCount);
+        const sL = readRing(ringL, drawN);
+        const sR = readRing(ringR, drawN);
+        // find trigger (rising zero crossing) on L for stable display; R follows same offset
+        let start = 0;
+        for (let i = 1; i < drawN / 2; i++) {
+            if (sL[i - 1] < 0 && sL[i] >= 0) { start = i; break; }
+        }
+        const drawTrace = (samples, color, mid) => {
+            wctx.strokeStyle = color;
+            wctx.lineWidth = 2 * dpr;
+            wctx.beginPath();
+            for (let i = 0; i < drawN; i++) {
+                const x = W * i / (drawN - 1);
+                const y = mid - (samples[(start + i) % drawN] / 32768) * ampH;
+                if (i === 0) wctx.moveTo(x, y); else wctx.lineTo(x, y);
+            }
+            wctx.stroke();
+        };
+        drawTrace(sL, '#58a6ff', midL);
+        drawTrace(sR, '#3fb950', midR);
+
+        // per-channel RMS + combined peak
+        const rmsOf = (s) => {
+            let ss = 0;
+            for (let i = 0; i < s.length; i++) ss += s[i] * s[i];
+            return Math.sqrt(ss / s.length);
+        };
+        const rmsL = rmsOf(sL), rmsR = rmsOf(sR);
+        const setRms = (id, rms) => {
+            const el = document.getElementById(id);
+            el.textContent = rms.toFixed(0);
+            el.className = 'value ' + (rms > 26000 ? 'bad' : rms > 1000 ? 'ok' : '');
+        };
+        setRms('statRmsL', rmsL);
+        setRms('statRmsR', rmsR);
+        let peak = 0;
+        for (let i = 0; i < drawN; i++) {
+            peak = Math.max(peak, Math.abs(sL[i]), Math.abs(sR[i]));
+        }
+        document.getElementById('statPeak').textContent = peak.toFixed(0);
+    }
+
+    // ---- spectrum (L overlaid with R) ----
+    const fctx = fitCanvas(fftCanvas);
+    const FW = fftCanvas.width, FH = fftCanvas.height;
+    fctx.clearRect(0, 0, FW, FH);
+    if (ringCount > 512) {
+        const specL = computeSpectrum(readRing(ringL, 1024), currentRate);
+        const specR = computeSpectrum(readRing(ringR, 1024), currentRate);
+        let maxV = 1;
+        for (let b = 0; b < FFT_BINS; b++) {
+            maxV = Math.max(maxV, specL[b], specR[b]);
+        }
+        const bw = FW / FFT_BINS;
+        const drawSpec = (spec, color) => {
+            fctx.strokeStyle = color;
+            fctx.lineWidth = 1.6 * (window.devicePixelRatio || 1);
+            fctx.beginPath();
+            for (let b = 0; b < FFT_BINS; b++) {
+                const x = b * bw + bw / 2;
+                const h = Math.min(1, spec[b] / maxV) * (FH - 20);
+                const y = FH - h;
+                if (b === 0) fctx.moveTo(x, y); else fctx.lineTo(x, y);
+            }
+            fctx.stroke();
+        };
+        drawSpec(specL, '#58a6ff');
+        drawSpec(specR, '#3fb950');
+        // legend
+        fctx.font = `${11 * (window.devicePixelRatio || 1)}px sans-serif`;
+        fctx.fillStyle = '#58a6ff'; fctx.fillText('L', FW - 46, 14 * (window.devicePixelRatio || 1));
+        fctx.fillStyle = '#3fb950'; fctx.fillText('R', FW - 24, 14 * (window.devicePixelRatio || 1));
+        // freq labels
+        fctx.fillStyle = '#8b949e';
+        fctx.fillText('40Hz', 4, FH - 4);
+        fctx.fillText('1k', FW / 4, FH - 4);
+        fctx.fillText('4k', FW / 2, FH - 4);
+        fctx.fillText((currentRate / 2000) + 'k', FW - 30, FH - 4);
+    }
+
+    // ---- stats ----
+    const fps = fpsTimes.length;
+    const fpsEl = document.getElementById('statFps');
+    fpsEl.textContent = fps;
+    fpsEl.className = 'value ' + (fps >= 45 ? 'ok' : fps >= 25 ? 'warn' : fps > 0 ? 'bad' : '');
+    document.getElementById('statFrames').textContent = frameCount;
+    const seqEl = document.getElementById('statSeqErr');
+    seqEl.textContent = seqErr;
+    seqEl.className = 'value ' + (seqErr === 0 ? 'ok' : 'bad');
+
+    if (recording) {
+        const el = (performance.now() - recordStart) / 1000;
+        recTimeEl.textContent = `${String(Math.floor(el / 60)).padStart(2, '0')}:${String(Math.floor(el % 60)).padStart(2, '0')}`;
+    }
+
+    requestAnimationFrame(render);
+}
+requestAnimationFrame(render);
+
+log('页面就绪。点击"连接拾音器"开始。', 'ok');
+if (!navigator.bluetooth) log('⚠ 当前浏览器不支持 Web Bluetooth!', 'err');
+</script>
+</body>
+</html>
