@@ -254,6 +254,7 @@
           <button id="btnCfgConnect" disabled style="flex:1">连接所选网络</button>
         </div>
         <div id="scanStatus" style="font-size:12px;color:var(--muted);margin-top:6px;">未扫描</div>
+        <div id="devIp" style="font-size:13px;color:var(--green);margin-top:4px;display:none;"></div>
         <select id="apList" size="5" style="margin-top:6px;width:100%;background:#0a0e14;color:var(--text);
                 border:1px solid var(--border);border-radius:6px;padding:4px;" disabled></select>
         <input type="text" id="apPass" placeholder="WiFi 密码(开放网络留空)" disabled
@@ -399,6 +400,24 @@ function disconnect() {
 
 function onCfgNotify(event) {
     const text = new TextDecoder().decode(event.target.value);
+    if (text.startsWith('mode=') && text.includes('ip=')) {
+      // device status broadcast: mode=sta;ip=192.168.x.x;ble=1;ws=0
+      const m = text.match(/ip=([^;]*);/);
+      const modeM = text.match(/mode=([^;]*);/);
+      const ipEl = document.getElementById('devIp');
+      if (m && m[1] && m[1] !== '-') {
+        ipEl.style.display = 'block';
+        ipEl.textContent = `设备 IP: ${m[1]} (模式: ${modeM ? modeM[1] : '?'}) — 点击或复制到浏览器打开内置网页`;
+        if (m[1] !== lastSeenIp) {
+          lastSeenIp = m[1];
+          log(`设备已联网: ${m[1]}`, 'ok');
+        }
+      } else {
+        ipEl.style.display = 'none';
+        if (lastSeenIp) { lastSeenIp = ''; log('设备已离线 WiFi'); }
+      }
+      return;
+    }
     if (text.startsWith('SCAN_BEGIN')) {
       scanBuffer = [];
       document.getElementById('scanStatus').textContent = '接收扫描结果…';
@@ -593,6 +612,7 @@ function encodeWavStereo(samplesL, samplesR, rate) {
 const CFG_UUID_RAW = CFG_UUID.slice();          // same characteristic
 let scanBuffer = [];
 let scanning = false;
+let lastSeenIp = '';
 
 function provisionEnabled(on) {
   document.getElementById('btnScan').disabled = !on;
