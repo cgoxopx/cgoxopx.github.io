@@ -153,6 +153,8 @@
   .log .ok { color: var(--green); }
   .log .err { color: var(--red); }
   .hidden { display: none; }
+  #apList option { padding: 4px 8px; }
+  #apList option:hover { background: #1c2333; }
   .note {
     font-size: 13px;
     color: var(--muted);
@@ -238,6 +240,27 @@
         <label>其他</label>
         <div class="btn-row">
           <button id="btnPing" disabled style="flex:1">Ping 设备</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>WiFi 配置(经蓝牙下发,设备重启后生效)</h2>
+    <div class="controls">
+      <div class="control" style="grid-column: 1 / -1;">
+        <div class="btn-row">
+          <button id="btnScan" disabled style="flex:1">📡 扫描 WiFi</button>
+          <button id="btnCfgConnect" disabled style="flex:1">连接所选网络</button>
+        </div>
+        <div id="scanStatus" style="font-size:12px;color:var(--muted);margin-top:6px;">未扫描</div>
+        <select id="apList" size="5" style="margin-top:6px;width:100%;background:#0a0e14;color:var(--text);
+                border:1px solid var(--border);border-radius:6px;padding:4px;" disabled></select>
+        <input type="text" id="apPass" placeholder="WiFi 密码(开放网络留空)" disabled
+               style="margin-top:6px;width:100%;padding:8px;background:#0a0e14;color:var(--text);
+                      border:1px solid var(--border);border-radius:6px;box-sizing:border-box;">
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;">
+          连接后设备将重启并加入所选网络;之后可在同一 WiFi 下访问设备内置网页。
         </div>
       </div>
     </div>
@@ -353,6 +376,10 @@ async function connect() {
         connected = true;
         setStatus('connected', '已连接');
         setControlsEnabled(true);
+        provisionEnabled(true);
+        // listen for scan-result notifications on the cfg characteristic
+        await cfgChar.startNotifications();
+        cfgChar.addEventListener('characteristicvaluechanged', onCfgNotify);
         document.getElementById('statMtu').textContent = '-';
         log('音频通知已开启', 'ok');
 
@@ -370,10 +397,35 @@ function disconnect() {
     }
 }
 
+function onCfgNotify(event) {
+    const text = new TextDecoder().decode(event.target.value);
+    if (text.startsWith('SCAN_BEGIN')) {
+      scanBuffer = [];
+      document.getElementById('scanStatus').textContent = '接收扫描结果…';
+    } else if (text.startsWith('AP|')) {
+      const parts = text.split('|');
+      const rssi = parts[1], auth = parts[2], ssid = parts.slice(3).join('|');
+      scanBuffer.push({ rssi: parseInt(rssi), auth: parseInt(auth), ssid });
+      const sel = document.getElementById('apList');
+      const opt = document.createElement('option');
+      opt.textContent = `${ssid}  (${rssi} dBm${auth === 1 ? ', 加密' : ', 开放'})`;
+      opt.dataset.ssid = ssid;
+      opt.dataset.auth = auth;
+      sel.appendChild(opt);
+    } else if (text.startsWith('SCAN_END')) {
+      scanning = false;
+      document.getElementById('scanStatus').textContent =
+        `找到 ${scanBuffer.length} 个网络,选择后输入密码连接`;
+      updateCfgConnect();
+    }
+}
+
 function onDisconnect() {
     connected = false;
     setStatus('', '未连接');
     setControlsEnabled(false);
+    provisionEnabled(false);
+    scanning = false;
     if (recording) stopRecording(true);
     log('设备已断开', 'err');
 }
@@ -536,6 +588,83 @@ function encodeWavStereo(samplesL, samplesR, rate) {
     }
     return buf;
 }
+
+// ============ WiFi provisioning ============
+const CFG_UUID_RAW = CFG_UUID.slice();          // same characteristic
+let scanBuffer = [];
+let scanning = false;
+
+function provisionEnabled(on) {
+  document.getElementById('btnScan').disabled = !on;
+  document.getElementById('apList').disabled = !on;
+  document.getElementById('apPass').disabled = !on;
+  updateCfgConnect();
+}
+function updateCfgConnect() {
+  const sel = document.getElementById('apList');
+  const pass = document.getElementById('apPass');
+  document.getElementById('btnCfgConnect').disabled =
+    !connected || scanning || sel.selectedIndex < 0;
+  pass.disabled = !connected || sel.selectedIndex < 0;
+}
+document.getElementById('apList').addEventListener('change', updateCfgConnect);
+document.getElementById('apPass').addEventListener('input', updateCfgConnect);
+
+document.getElementById('btnScan').addEventListener('click', async () => {
+  if (!cfgChar || !connected || scanning) return;
+  scanning = true;
+  scanBuffer = [];
+  document.getElementById('scanStatus').textContent = '扫描中(约 3 秒)…';
+  document.getElementById('apList').innerHTML = '';
+  try {
+    await cfgChar.writeValueWithoutResponse(new Uint8Array([0x08]));
+    log('WiFi 扫描请求已发送');
+    // results arrive as notifications on cfgChar; wait for SCAN_END
+    const t0 = performance.now();
+    const poll = setInterval(() => {
+      if (!scanning) { clearInterval(poll); }
+      if (performance.now() - t0 > 12000) {
+        clearInterval(poll);
+        scanning = false;
+        document.getElementById('scanStatus').textContent = '扫描超时';
+      }
+    }, 500);
+  } catch (e) {
+    scanning = false;
+    document.getElementById('scanStatus').textContent = '扫描请求失败';
+    log('扫描失败: ' + e.message, 'err');
+  }
+});
+
+document.getElementById('btnCfgConnect').addEventListener('click', async () => {
+  const sel = document.getElementById('apList');
+  if (!cfgChar || !connected || sel.selectedIndex < 0) return;
+  const opt = sel.options[sel.selectedIndex];
+  const ssid = opt.dataset.ssid;
+  const auth = opt.dataset.auth === '1';
+  const pass = document.getElementById('apPass').value;
+  if (auth && !pass) { log('该网络需要密码', 'err'); return; }
+  const enc = new TextEncoder();
+  const ssidB = enc.encode(ssid);
+  const passB = enc.encode(pass);
+  if (ssidB.length > 32 || passB.length > 64) { log('SSID 或密码过长', 'err'); return; }
+  const payload = new Uint8Array(2 + ssidB.length + 1 + passB.length);
+  payload[0] = 0x05; payload[1] = ssidB.length;
+  payload.set(ssidB, 2);
+  payload[2 + ssidB.length] = passB.length;
+  payload.set(passB, 3 + ssidB.length);
+  try {
+    await cfgChar.writeValueWithoutResponse(payload);
+    log(`已下发 WiFi 配置: ${ssid},设备重启中…`, 'ok');
+    document.getElementById('scanStatus').textContent = '已下发,设备重启中(约 5 秒)…';
+    // device reboots; GATT will drop - reflect in UI
+    setTimeout(() => {
+      document.getElementById('scanStatus').textContent = '设备已重启。加入同一 WiFi 后访问其内置网页。';
+    }, 3000);
+  } catch (e) {
+    log('下发失败: ' + e.message, 'err');
+  }
+});
 
 // ============ UI ============
 function setStatus(state, text) {
